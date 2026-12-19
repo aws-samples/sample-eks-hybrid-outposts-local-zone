@@ -11,7 +11,7 @@ source "$(dirname "$0")/lib/common.sh"
 
 require "$TF" kubectl
 
-warn "This deletes both EKS clusters, both VPCs, the peering connection, NAT gateways, and KMS keys (7-day deletion window)."
+warn "This deletes both EKS clusters, both VPCs, the peering connection, NAT gateways, and KMS keys (30-day deletion window by default)."
 confirm "Type 'destroy' to continue:" destroy || die "aborted"
 
 log "Removing validation workloads (if any)"

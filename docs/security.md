@@ -116,6 +116,9 @@ Trivy exceptions are in [`.trivyignore.yaml`](../.trivyignore.yaml).
    being used externally (T002) or of an istiod compromise being exploited across clusters (T017). It does not
    eliminate either risk: T002 residual is a thief already inside a peered VPC or admin network; T017 residual is
    any attacker who has already compromised `istio-system` in one cluster, regardless of network path.
+   If you route mesh traffic over your own network instead of VPC peering, see the security notes in
+   [hybrid-connectivity.md](hybrid-connectivity.md#security): your network receives a route to the whole Local
+   Zone VPC, and the node security groups should stay limited to the peer VPC CIDRs.
 4. **Egress.** Add VPC interface endpoints (ECR, STS, EC2, CloudWatch Logs, SSM) and AWS Network Firewall to remove
    the need for broad internet egress.
 5. **VPC CNI permissions.** Move `AmazonEKS_CNI_Policy` from the node role to an IAM role for the `aws-node` service

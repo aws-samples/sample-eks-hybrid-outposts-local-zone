@@ -18,7 +18,7 @@ ROOTS   := $(MODULES) $(STACKS)
 # Modules that declare configuration_aliases cannot be validated standalone;
 # their behaviour is covered by terraform test instead.
 VALIDATE_SKIP := modules/istio-remote-secret
-SCRIPTS := $(wildcard scripts/*.sh) scripts/lib/common.sh validation/run-tests.sh $(wildcard tests/chart/*.sh) \
+SCRIPTS := $(wildcard scripts/*.sh) scripts/lib/common.sh validation/run-tests.sh validation/traceroute.sh $(wildcard tests/chart/*.sh) \
 	$(wildcard tests/scripts/*.sh) $(wildcard modules/*/scripts/*.sh)
 LOCK_PLATFORMS := -platform=linux_amd64 -platform=linux_arm64 -platform=darwin_amd64 -platform=darwin_arm64
 
@@ -85,7 +85,7 @@ pre-commit: ## Run all pre-commit hooks on all files
 	pre-commit run --all-files
 
 ##@ Deploy (needs AWS credentials)
-.PHONY: preflight discover deploy plan apply kubeconfig wait-nodes e2e e2e-keep destroy lock clean
+.PHONY: preflight discover deploy plan apply kubeconfig wait-nodes e2e e2e-keep trace destroy lock clean
 preflight: ## Read-only checks: tools, identity, Outposts
 	scripts/preflight.sh
 
@@ -115,6 +115,9 @@ e2e: ## End-to-end mesh tests against the live clusters
 
 e2e-keep: ## End-to-end tests, leaving the sample workloads running
 	validation/run-tests.sh --keep
+
+trace: ## Trace every hop Outposts <-> Local Zone (after e2e-keep): make trace [DIRECTION=outposts-to-lz]
+	validation/traceroute.sh $(or $(DIRECTION),both) $(TRACE_ARGS)
 
 destroy: ## Destroy everything (asks for confirmation)
 	scripts/destroy.sh

@@ -13,8 +13,11 @@ admin_cidrs = ["203.0.113.10/32"]
 
 kubernetes_version = "1.37"
 
+# Instance types must be available where the nodes run: installed on your Outposts rack, and offered in
+# your Local Zone. The values below are examples; pick from the lists printed by `make discover`.
+# Plan fails early if a type is not available.
 outposts_nodes = {
-  instance_type = "m7i.large" # must be installed on your Outposts rack
+  instance_type = "m7i.large" # aws outposts get-outpost-instance-types --outpost-id <outpost-arn>
   volume_type   = "gp3"
 }
 
