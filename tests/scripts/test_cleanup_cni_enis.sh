@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: MIT-0
 #
 # Offline tests for modules/eks-edge-cluster/scripts/cleanup-cni-enis.sh.
 # A stub "aws" on PATH serves ENIs from a state file, so no AWS access is needed.

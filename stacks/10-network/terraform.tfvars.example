@@ -1,3 +1,6 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
 # Copy to terraform.tfvars and edit. scripts/discover.sh can fill these in for you.
 
 region          = "us-east-1"

@@ -1,5 +1,5 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: MIT-0
 #
 # Rendered by validation/run-tests.sh with VERSION=v1 (Outposts) or v2 (Local Zone).
 # The upstream sample image runs as root, so it is only used for this test.
