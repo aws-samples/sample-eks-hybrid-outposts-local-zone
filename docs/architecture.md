@@ -32,6 +32,11 @@ IPs directly; cross-cluster calls always go through the destination network's ea
 
 When Istio picks a local endpoint, the request stays on the Outposts.
 
+Steps 3 to 6 describe the VPC peering path that this repository deploys. If your Outposts rack reaches AWS Direct
+Connect through your own network, the packet can instead leave through the Outposts local gateway, cross your
+on-premises routers and Direct Connect, and enter the Local Zone VPC through a virtual private gateway. The mesh
+steps (1, 2, and 7 to 10) stay the same. See [hybrid-connectivity.md](hybrid-connectivity.md).
+
 ## Why these choices
 
 ### Two VPCs, two clusters
@@ -71,6 +76,6 @@ lab use. For production, issue them from AWS Private CA and set `create_cacerts 
 | Port | Direction | Purpose |
 |---|---|---|
 | TCP 15443 | Peer VPC → gateway nodes | Cross-network mTLS (AUTO_PASSTHROUGH) |
-| ICMP | Peer VPC → nodes | Path MTU discovery, troubleshooting |
+| ICMP | Peer VPC → nodes | Path MTU discovery (the edge path carries 1300 bytes; see [known issue](troubleshooting.md#known-issue-path-mtu-from-the-local-zone-to-the-outposts)), troubleshooting |
 | TCP 443 | Peer NAT IP → EKS public endpoint | istiod endpoint discovery |
 | TCP 15017, 15012, 10250, 443 | Control plane ↔ nodes | Covered by EKS cluster security group membership |

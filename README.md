@@ -26,10 +26,14 @@ use any backend.
 
 ## Prerequisites
 
-- An AWS Outposts rack associated with the parent Region, with capacity for at least one worker node of an
-  installed instance type (default `m7i.large`).
-- A Local Zone in the same parent Region (default `us-east-1-mia-2`) offering your node instance type
-  (default `t3.xlarge`).
+- An AWS Outposts rack associated with the parent Region, with free capacity for at least one worker node.
+- A Local Zone in the same parent Region (default `us-east-1-mia-2`).
+- An instance type for each side that is actually available there: **installed on your Outposts rack** and
+  **offered in your Local Zone**. Outposts capacity is fixed by the rack configuration, and Local Zones offer only a
+  subset of the Region's instance types (and often only `gp2` volumes). `make discover` lists both; set them as
+  `outposts_nodes.instance_type` and `localzone_nodes.instance_type` in `stacks/20-clusters/terraform.tfvars`. The
+  example file uses `m7i.large` (Outposts) and `t3.xlarge` (Local Zone); treat these as placeholders, not defaults
+  that will work everywhere.
 - AWS credentials allowed to create VPC, EC2, EKS, IAM, KMS, and CloudWatch Logs resources.
 - Tools: Terraform 1.10 or later (tested with 1.17.1), AWS CLI v2, kubectl, Helm 3.8 or later, jq, and curl.
   istioctl is optional (troubleshooting only).
@@ -118,7 +122,9 @@ calls the service 20 times from each side. A healthy mesh prints something like:
     eks-localzone: v1=8 v2=12 errors=0 avg=0.037s
 ```
 
-Use `make e2e-keep` to leave the sample workloads running so you can explore them.
+Use `make e2e-keep` to leave the sample workloads running so you can explore them. With them running, `make trace`
+shows every hop of a request from the Outposts to the Local Zone and back, at the mesh, network, and AWS route
+level. See [Tracing the request path](docs/troubleshooting.md#tracing-the-request-path-hop-by-hop).
 
 ### Explore the sample workloads
 
@@ -228,6 +234,12 @@ Everything here runs offline, without AWS credentials:
 - **Self-managed nodes.** EKS managed node groups are not supported on Outposts. Both clusters use the same module
   so they behave the same.
 
+- **VPC peering between the locations.** It works on any Outpost and Local Zone with nothing outside AWS. If your
+  site already connects the Outposts rack to AWS Direct Connect, you can route mesh traffic over your own network
+  instead, through the Outposts local gateway and a virtual private gateway on the Local Zone VPC.
+  [docs/hybrid-connectivity.md](docs/hybrid-connectivity.md) explains how to enable it after the Terraform
+  deployment. That path is set up manually, because parts of it belong to other teams and accounts.
+
 See [docs/architecture.md](docs/architecture.md) for the request path and the reasoning behind the network layout.
 
 ## Security
@@ -263,12 +275,16 @@ Kubernetes or Istio version, and upgrade one cluster at a time.
 
 ## Cleaning up
 
+If you enabled the local gateway and Direct Connect path, remove the VGW and the local gateway route table
+association first ([teardown](docs/hybrid-connectivity.md#teardown)). Terraform does not manage them, and they
+block deleting the VPCs.
+
 ```bash
 make destroy
 ```
 
 This removes the validation namespace, then destroys `30-mesh`, `20-clusters`, and `10-network` in that order. KMS
-keys enter a 7-day deletion window. The Local Zone stays opted in.
+keys enter a 30-day deletion window (`kms_deletion_window_days`, 7–30). The Local Zone stays opted in.
 
 The VPC CNI can leave unattached ENIs behind when the nodes terminate. They keep the node security group in use, and
 they stop EKS from deleting its own cluster security group (`eks-cluster-sg-<cluster>-*`), which then blocks deleting

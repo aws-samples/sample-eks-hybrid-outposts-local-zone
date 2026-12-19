@@ -87,3 +87,127 @@ kubectl --context $CTX_A -n sample logs deploy/sleep -c istio-proxy --tail=10   
 kubectl --context $CTX_B -n istio-system logs ds/istio-eastwestgateway --tail=10              # gateway
 kubectl --context $CTX_B -n sample logs deploy/helloworld-v2 -c istio-proxy --tail=10         # server
 ```
+
+## Tracing the request path hop by hop
+
+`make trace` (after `make e2e-keep`) shows each hop of a cross-cluster call in both directions. It runs
+`validation/traceroute.sh`. Use `DIRECTION=outposts-to-lz` or `DIRECTION=lz-to-outposts` to trace one side only,
+`TRACE_ARGS=--keep` to leave the tracing Pods running, and `TRACE_ARGS=--no-aws` to skip the AWS API calls.
+
+```bash
+make trace 2>&1 | tee trace-$(date +%Y%m%d-%H%M).txt
+```
+
+For each direction it prints four sections:
+
+| Section | What it shows | Expected (Outposts → Local Zone) |
+|---|---|---|
+| 1. Mesh hops | Client Pod and node, VPC CNI SNAT, the client sidecar's endpoints (istioctl), meshNetworks, peer gateway nodes, east-west gateway Pods, destination Pods | Local endpoints are Pod IPs in `10.3.x.x`. Remote endpoints are `<lz-gateway-node-ip>:15443`, not Pod IPs |
+| 2. Network hops | ICMP traceroute, TCP SYN traceroute to 15443, `mtr` report, path MTU, and a TCP connect, all from a Pod on the client's node | The gateway node IP is reached in one or a few hops, and the RTT shows the service link latency |
+| 3. AWS path | Subnet, Outpost or zone, route table, the route used for the peer IP, peering state, and a Flow Logs Insights query for the flow, for both the source node and the return route | `10.2.0.0/16 -> pcx-…` on the Outposts edge route table and `10.3.0.0/16 -> pcx-…` on the Local Zone one, with the peering `active` |
+| 4. Live request | One request that reached the remote version, matched by User-Agent in the client sidecar, east-west gateway, and server sidecar access logs | Client upstream `<lz-gateway-node-ip>:15443`, gateway connection counters for the SNI cluster `outbound_.5000_._.helloworld.sample.svc.cluster.local` (the gateway logs passthrough connections only when they close, and the client keeps its connection open), server sidecar `inbound` line from the gateway Pod IP |
+
+The full path of an Outposts → Local Zone call, with the section that verifies each hop:
+
+```text
+client app ─HTTP─▶ client sidecar (mTLS, picks network-lz endpoint)                    [1, 4]
+  ─▶ Outposts node eth0, SNAT to node IP by the VPC CNI                                [1]
+  ─▶ Outposts edge route table: 10.2.0.0/16 → pcx                                      [3]
+  ─▶ Outposts service link → Direct Connect → AWS backbone → Local Zone (not visible)  [2: RTT only]
+  ─▶ Local Zone gateway node :15443 (SG allows TCP 15443 + ICMP from 10.3.0.0/16)      [2]
+  ─▶ hostPort DNAT → east-west gateway Pod, SNI passthrough                            [1, 4]
+  ─▶ destination sidecar ends mTLS ─HTTP─▶ helloworld-v2                               [1, 4]
+```
+
+Local Zone → Outposts is the same path in reverse, with the Local Zone edge route table sending `10.3.0.0/16` to the
+peering connection.
+
+How to read the traceroute:
+
+- **Few hops is normal.** VPC routing, VPC peering, the Outposts service link, and the AWS backbone don't show up as
+  TTL hops, so the gateway node usually appears as hop 1 or 2. The evidence that traffic crossed the service link is
+  the latency (compare the RTT to a node in the same VPC) together with the route table and Flow Logs in section 3.
+- **`* * *` up to the max hop count on ICMP or TCP** means the packet didn't arrive. Check the TCP connect line, the
+  peering route on the *edge* route table, and the node security group.
+- **UDP traceroute (the default mode of `traceroute`) always stalls on the last hop.** The node security group only
+  allows ICMP and TCP 15443 from the peer, so the script uses ICMP (`traceroute -I`) and TCP (`tcptraceroute`).
+- **Path MTU** is 1300 from the Outposts to the Local Zone, as documented. From the Local Zone to the Outposts,
+  `tracepath` reports 9001. That value is wrong, not a larger path: see
+  [Known issue: path MTU from the Local Zone to the Outposts](#known-issue-path-mtu-from-the-local-zone-to-the-outposts).
+- **Flow Logs** record the flow on both ends. The source node's IP is the node IP, not the Pod IP, because of SNAT.
+  Run the printed query in CloudWatch Logs Insights against each VPC's flow log group. Entries take a few minutes to
+  appear.
+
+The tracing Pod (`nettrace` namespace, `nicolaka/netshoot`, overridable with `TRACE_IMAGE`) is outside the mesh,
+uses the Pod network with only `NET_RAW` added, and is deleted when the script exits. The nodes pull its image
+through the NAT gateway.
+
+## Known issue: path MTU from the Local Zone to the Outposts
+
+**Status:** observed in the lab, not fixed in this repository. Applies to the VPC peering path only; on the
+[local gateway and Direct Connect path](hybrid-connectivity.md) the lab measured 1500 bytes in both directions with
+working Path MTU Discovery.
+
+The path between the two VPCs carries packets of at most 1300 bytes. In the Local Zone to Outposts direction, larger
+packets are dropped and the sender never gets an ICMP "fragmentation needed" (type 3, code 4) message, so Path MTU
+Discovery can't adjust the packet size. The node and Pod interfaces use the EC2 default MTU of 9001, so TCP starts
+with large segments in that direction.
+
+### What AWS documents
+
+| Path | MTU | Source |
+|---|---|---|
+| Instance on Outposts → instance in the Region | 1300 bytes ("due to packet overheads") | [AWS Outposts: Connectivity through service link](https://docs.aws.amazon.com/outposts/latest/network-userguide/service-links.html) |
+| Customer network under the service link | must carry 1500 bytes | same page |
+| Instance in the Region → instance in a Local Zone | 1300 bytes | [AWS Prescriptive Guidance: Networking at the edge](https://docs.aws.amazon.com/prescriptive-guidance/latest/hybrid-cloud-best-practices/networking.html) |
+| Path MTU Discovery | needs ICMP type 3, code 4 to reach the sender | [Amazon VPC: Path MTU Discovery](https://docs.aws.amazon.com/vpc/latest/userguide/path_mtu_discovery.html) |
+
+Both MTU figures are stated for one direction only. Neither page says whether the Local Zone to Outposts direction
+returns ICMP "fragmentation needed". The behavior in that direction comes from the tests below.
+
+### What was observed
+
+| Test | Outposts → Local Zone | Local Zone → Outposts |
+|---|---|---|
+| `tracepath` | pmtu 1300 | pmtu 9001 (no ICMP came back, so tracepath kept its starting value) |
+| `ping -M do -s 1272` (1300-byte packet) | replies | replies, about 77 ms |
+| `ping -M do -s 1400` (1428-byte packet) | `Frag needed ... mtu = 1300` | 100% loss and no ICMP error |
+| `tcpdump` on the Outposts node during the 1400-byte ping | — | the 1280-byte requests arrive, the 1408-byte ones never do |
+| VPC Flow Logs on the Local Zone VPC | — | the pings are logged as accepted ICMP, with no rejected ICMP towards the node. The security group isn't dropping the ICMP error; it never reaches the node. |
+
+### Impact
+
+- `make e2e` and `make trace` pass, because requests from the Local Zone are small and the large mTLS handshake
+  messages (certificate chains) travel Outposts → Local Zone, where Path MTU Discovery works.
+- Requests from the Local Zone to the Outposts that put more than about 1300 bytes on the wire in one packet
+  (larger request bodies, uploads, streaming RPCs) can stall after the TCP connection is established. In Envoy this
+  shows as upstream timeouts or resets (`503` with `UF` or `URX`), which looks like a mesh or certificate problem.
+- Keep the `icmp_from_peers` security group rule. The Outposts → Local Zone direction depends on it.
+
+### Reproduce
+
+```bash
+# Large packet, Local Zone -> Outposts: expect 100% loss and no "Frag needed"
+kubectl --context eks-localzone run mtu-test --rm -it --restart=Never \
+  --image=docker.io/nicolaka/netshoot:v0.13 \
+  --overrides='{"spec":{"nodeName":"<lz-gateway-node>"}}' \
+  -- sh -c 'ping -c 2 -M do -s 1272 <outposts-gateway-ip>; ping -c 3 -M do -s 1400 <outposts-gateway-ip>'
+
+# In another terminal, to see which packets arrive on the Outposts node
+kubectl --context eks-outposts debug node/<outposts-gateway-node> -it --profile=netadmin \
+  --image=docker.io/nicolaka/netshoot:v0.13 -- tcpdump -ni any -c 30 icmp
+```
+
+Delete the `node-debugger-*` Pod afterwards.
+
+### Possible mitigations (not applied)
+
+- A 1300-byte MTU on each node's route to the peer VPC CIDR (`ip route replace <peer-cidr> via <subnet-router> dev
+  <primary-interface> mtu 1300`). Pod traffic to the peer is SNATed through the node, so this also covers Pods, and
+  traffic inside each VPC keeps 9001. On AL2023, check that the route survives systemd-networkd reconfiguring the
+  interface.
+- TCP MSS clamping to 1260 on the nodes for the peer CIDR (`iptables -t mangle ... -j TCPMSS --set-mss 1260` on
+  `FORWARD` and `OUTPUT`). TCP only.
+- `net.ipv4.tcp_mtu_probing=1` recovers without ICMP, but only after a stall, and it's set per network namespace,
+  so a node setting doesn't apply to Pods.
+- `AWS_VPC_ENI_MTU=1300` on the VPC CNI lowers the MTU for all traffic, including traffic that stays inside the VPC.
