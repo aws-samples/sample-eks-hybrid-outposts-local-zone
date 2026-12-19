@@ -7,8 +7,8 @@
 #   BREAKING CHANGE / "type!:"  -> major
 #   feat:                       -> minor
 #   anything else               -> patch
-# Run manually to force a bump level. Skips when nothing changed since the
-# last tag. No third-party actions and no AWS credentials are used.
+# Run manually to release without a new push (same automatic bump). Skips
+# when nothing changed since the last tag. No third-party actions and no AWS credentials are used.
 
 name: release
 
@@ -21,12 +21,6 @@ on:
       - ".github/ISSUE_TEMPLATE/**"
       - ".github/pull_request_template.md"
   workflow_dispatch:
-    inputs:
-      bump:
-        description: Version bump (auto = derive from commit messages)
-        type: choice
-        options: [auto, patch, minor, major]
-        default: auto
 
 permissions:
   contents: read
@@ -50,8 +44,6 @@ jobs:
 
       - name: Compute next version
         id: version
-        env:
-          BUMP_INPUT: ${{ inputs.bump }}
         run: |
           set -euo pipefail
 
@@ -70,7 +62,7 @@ jobs:
             exit 0
           fi
 
-          bump="${BUMP_INPUT:-auto}"
+          bump=auto
           if [ "$bump" = "auto" ]; then
             subjects="$(git log "$range" --format='%s')"
             bodies="$(git log "$range" --format='%b')"
