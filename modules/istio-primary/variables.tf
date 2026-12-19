@@ -14,7 +14,7 @@ variable "istio_version" {
 variable "chart_repository" {
   description = "Helm repository that hosts the Istio charts."
   type        = string
-  default     = "https://istio-release.storage.googleapis.com/charts"
+  default     = "https://blob.istio.io/istio-release/charts"
 }
 
 variable "mesh_id" {

@@ -1,3 +1,6 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
 # Copy to terraform.tfvars and edit. The clusters variable is written for you
 # into clusters.auto.tfvars.json by scripts/export-outputs.sh.
 

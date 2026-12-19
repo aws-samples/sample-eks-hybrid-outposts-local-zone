@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: MIT-0
 #
 # Hands one stack's output to the next stack as an *.auto.tfvars.json file.
 # This keeps the stacks independent of the state backend you choose.
