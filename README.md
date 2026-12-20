@@ -1,12 +1,17 @@
 # Multi-cluster Amazon EKS service mesh across AWS Outposts and AWS Local Zones
 
-Terraform for an Istio multi-primary, multi-network service mesh that spans two Amazon EKS clusters: one with
-worker nodes on an AWS Outposts rack, one with worker nodes in an AWS Local Zone. Services in either location call
-each other by their normal Kubernetes name, with mutual TLS and locality-aware load balancing.
+Customers run workloads at the edge to serve end users with low latency, process data close to its source, modernize
+and migrate on-premises applications, and meet data residency requirements. A common pattern combines AWS Outposts
+and AWS Local Zones: systems of record and latency-sensitive integrations stay on Outposts in the customer data
+center, and a nearby Local Zone adds burst capacity, user-facing tiers, or a second edge location for resilience.
+
+This sample joins an Amazon EKS cluster in each location into one Istio service mesh. Services in either location
+call each other by their normal Kubernetes name, with mutual TLS and locality-aware load balancing, and each location
+keeps working if the other fails.
 
 It also shows how to connect the two locations **directly**, through the Outposts local gateway, your on-premises
-network, and AWS Direct Connect, instead of through the parent Region. Terraform deploys the mesh over VPC peering,
-which works everywhere. The direct path is a tested, step-by-step procedure that you enable afterwards
+network, and AWS Direct Connect, instead of through the parent Region. The mesh is deployed over VPC peering, which
+works everywhere. The direct path is a tested, step-by-step procedure that you enable afterwards
 ([step 5](#5-direct-connectivity-between-the-outposts-and-the-local-zone)), because parts of it may belong to other
 teams and AWS accounts.
 
