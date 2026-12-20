@@ -4,8 +4,11 @@ Terraform for an Istio multi-primary, multi-network service mesh that spans two 
 worker nodes on an AWS Outposts rack, one with worker nodes in an AWS Local Zone. Services in either location call
 each other by their normal Kubernetes name, with mutual TLS and locality-aware load balancing.
 
-This repository accompanies the AWS Containers blog post
-*Deploy a multi-cluster Amazon EKS service mesh across AWS Outposts and AWS Local Zones*.
+It also shows how to connect the two locations **directly**, through the Outposts local gateway, your on-premises
+network, and AWS Direct Connect, instead of through the parent Region. Terraform deploys the mesh over VPC peering,
+which works everywhere. The direct path is a tested, step-by-step procedure that you enable afterwards
+([step 5](#5-direct-connectivity-between-the-outposts-and-the-local-zone)), because parts of it may belong to other
+teams and AWS accounts.
 
 > **Note:** This sample is provided for demonstration and educational purposes only and is not intended for production
 > use without additional security review, testing, and hardening. See [docs/security.md](docs/security.md) for the
@@ -21,16 +24,17 @@ This repository accompanies the AWS Containers blog post
 | `stacks/20-clusters` | EKS clusters `eks-outposts` and `eks-localzone`. Control planes in the Region, self-managed Amazon Linux 2023 nodes on the edge subnets. Secrets encrypted with KMS, all control plane logs on, IMDSv2 required, EKS access entries. |
 | `stacks/30-mesh` | Istio (Helm) in both clusters: shared root CA, per-cluster intermediates, istiod, a hostPort east-west gateway, meshNetworks built from the gateway node IPs, remote secrets in both directions, and mesh-wide STRICT mTLS. |
 
+| Direct connectivity (manual, [docs/hybrid-connectivity.md](docs/hybrid-connectivity.md)) | Outposts VPC associated with the local gateway route table, a virtual private gateway on the Local Zone VPC associated with your Direct Connect gateway, and one static route per edge subnet. VPC peering stays as the fallback. |
+
 Each stack has its own state. A stack's output is handed to the next one as an `*.auto.tfvars.json` file, so you can
 use any backend.
 
 ## Prerequisites
 
-- An AWS Outposts rack associated with the parent Region, with free capacity for at least one worker node.
-- A Local Zone in the same parent Region (default `us-east-1-mia-2`).
+- An AWS Outposts rack associated with the parent Region.
+- A Local Zone in the same parent Region (this repo uses `us-east-1-mia-2`).
 - An instance type for each side that is actually available there: **installed on your Outposts rack** and
-  **offered in your Local Zone**. Outposts capacity is fixed by the rack configuration, and Local Zones offer only a
-  subset of the Region's instance types (and often only `gp2` volumes). `make discover` lists both; set them as
+  **offered in your Local Zone**. `make discover` lists both; set them as
   `outposts_nodes.instance_type` and `localzone_nodes.instance_type` in `stacks/20-clusters/terraform.tfvars`. The
   example file uses `m7i.large` (Outposts) and `t3.xlarge` (Local Zone); treat these as placeholders, not defaults
   that will work everywhere.
@@ -126,6 +130,39 @@ Use `make e2e-keep` to leave the sample workloads running so you can explore the
 shows every hop of a request from the Outposts to the Local Zone and back, at the mesh, network, and AWS route
 level. See [Tracing the request path](docs/troubleshooting.md#tracing-the-request-path-hop-by-hop).
 
+### 5. Direct connectivity between the Outposts and the Local Zone
+
+By default, mesh traffic between the locations leaves the rack over the service link and crosses the parent Region
+through VPC peering. If your Outposts rack already reaches an AWS Direct Connect location through your own network,
+you can send it directly instead:
+
+![Request path over the local gateway and Direct Connect](docs/images/traffic-path-dx.png)
+
+| | VPC peering (steps 1–4) | Local gateway + Direct Connect (this step) |
+|---|---|---|
+| Path | Outposts → service link → Region → peering → Local Zone | Outposts → local gateway → your routers → Direct Connect → virtual private gateway → Local Zone |
+| Lab round trip | about 80 ms | about 52 ms |
+| Path MTU | 1300 bytes ([known issue](docs/troubleshooting.md#known-issue-path-mtu-from-the-local-zone-to-the-outposts)) | 1500 bytes, both directions |
+| Set up by | Terraform | You, the Outpost owner, and your network team |
+
+You need a local gateway route table in **direct VPC routing** mode, a Direct Connect gateway with a private virtual
+interface to your routers, and a Local Zone that supports virtual private gateway (VGW) edge association. The work, in
+order ([full procedure](docs/hybrid-connectivity.md#enable-the-local-gateway-and-direct-connect-path)):
+
+1. Check the local gateway route table and the Direct Connect gateway (read-only).
+2. Associate the Outposts VPC with the local gateway route table.
+3. Create a virtual private gateway on the Local Zone VPC and propose the association with the Direct Connect
+   gateway. The allowed prefix is the Local Zone **VPC CIDR**, not the subnet.
+4. The Direct Connect gateway owner accepts the proposal.
+5. Your network team routes the two VPC CIDRs between the local gateway and Direct Connect.
+6. Test with one Pod per side, then add one static route per edge subnet: Outposts edge → local gateway, Local Zone
+   edge → virtual private gateway.
+7. Validate with `make trace` and `make e2e`.
+
+Nothing in the mesh changes: the gateways keep their node IPs, so `meshNetworks`, the remote secrets, and the
+security groups stay the same. Deleting the two routes falls back to peering. Terraform does not manage these
+resources, so remove them before `make destroy` ([teardown](docs/hybrid-connectivity.md#teardown)).
+
 ### Explore the sample workloads
 
 After `make e2e-keep`, both clusters have a `sample` namespace with `helloworld` (v1 on the Outposts, v2 in the
@@ -195,7 +232,7 @@ stacks/                10-network, 20-clusters, 30-mesh (apply in order)
 scripts/               preflight, discover, deploy, destroy, and helpers
 validation/            End-to-end tests and sample manifests
 tests/chart/           Helm chart tests for the gateway
-docs/                  Architecture, security, troubleshooting, diagrams
+docs/                  Architecture, direct connectivity, security, troubleshooting, diagrams
 ```
 
 ## Quality checks
@@ -234,11 +271,11 @@ Everything here runs offline, without AWS credentials:
 - **Self-managed nodes.** EKS managed node groups are not supported on Outposts. Both clusters use the same module
   so they behave the same.
 
-- **VPC peering between the locations.** It works on any Outpost and Local Zone with nothing outside AWS. If your
-  site already connects the Outposts rack to AWS Direct Connect, you can route mesh traffic over your own network
-  instead, through the Outposts local gateway and a virtual private gateway on the Local Zone VPC.
-  [docs/hybrid-connectivity.md](docs/hybrid-connectivity.md) explains how to enable it after the Terraform
-  deployment. That path is set up manually, because parts of it belong to other teams and accounts.
+- **VPC peering by default, direct connectivity as a documented step.** Peering works on any Outpost and Local
+  Zone with nothing outside AWS, so Terraform deploys it. The direct path through the local gateway and Direct
+  Connect is faster and avoids the 1300-byte MTU, but it depends on resources owned by other teams and accounts (the
+  Outpost owner's local gateway route table, the network team's Direct Connect gateway and routers), so it is a
+  manual procedure ([step 5](#5-direct-connectivity-between-the-outposts-and-the-local-zone)) rather than Terraform.
 
 See [docs/architecture.md](docs/architecture.md) for the request path and the reasoning behind the network layout.
 
