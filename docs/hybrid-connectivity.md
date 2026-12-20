@@ -1,5 +1,7 @@
 # Connecting the Outposts and the Local Zone through your network
 
+This is step 5 of the [README](../README.md#5-direct-connectivity-between-the-outposts-and-the-local-zone).
+
 The Terraform in this repository connects the two VPCs with **VPC peering**. Traffic from the Outposts leaves the
 rack over the service link, crosses the Region, and reaches the Local Zone over the AWS network. That works on any
 Outpost and any Local Zone, and it needs nothing outside AWS.
@@ -24,6 +26,8 @@ so `meshNetworks`, the remote secrets, and the security groups stay as they are.
 ## Enable the local gateway and Direct Connect path
 
 ### Target design
+
+![Request path over the local gateway and Direct Connect](images/traffic-path-dx.png)
 
 | Component | Setting |
 |---|---|
@@ -332,11 +336,14 @@ Measured between the two gateway nodes in the lab, before and after the cutover:
 | | VPC peering | Local gateway + Direct Connect |
 |---|---|---|
 | Round-trip time | about 77–80 ms | about 51.6 ms |
-| Visible hops | 1 (the destination) | 6 or 7: the local gateway, on-premises routers, the Direct Connect router, then the destination |
+| Visible hops in traceroute | 1 visible (the destination), 3 AWS segments hidden: the service link, the Region with VPC peering, and the AWS backbone to the Local Zone. They don't decrement TTL | 6 or 7: the local gateway, on-premises routers, the Direct Connect peering address, then the destination. The AWS side after the VGW is not visible either |
 | 1500-byte packets | Outposts → Local Zone limited to 1300; Local Zone → Outposts dropped silently above 1300 | Pass in both directions |
 | Path MTU discovery | Works one way only | Works both ways |
 | 5 MB TCP transfer on 15443 | — | Complete in both directions |
 | Mesh (`make trace` section 4) | Works | Works |
+
+Hop count is not a measure of distance here: AWS carries traffic encapsulated, so traceroute only shows the
+routed hops in your network. Use the round-trip time to compare paths.
 
 Most of the Direct Connect latency in the lab was between the Direct Connect location and the Local Zone; the
 on-premises hops added about 1 ms. Your numbers depend on where your Outpost, your Direct Connect location, and the

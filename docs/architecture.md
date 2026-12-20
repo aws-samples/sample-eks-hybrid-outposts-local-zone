@@ -10,6 +10,7 @@
 | Outposts rack | Outposts subnet `10.3.10.0/24`: self-managed nodes for `eks-outposts`, istiod (`cluster-outposts`, `network-outposts`), east-west gateway on the node IP, workloads |
 | Local Zone | Local Zone subnet `10.2.10.0/24`: self-managed nodes for `eks-localzone`, istiod (`cluster-lz`, `network-lz`), east-west gateway on the node IP, workloads |
 | AWS Direct Connect location (PoP) | Where the Outposts service link enters the AWS global network |
+| Your network (optional) | Outposts local gateway, your routers, a Direct Connect private virtual interface, the Direct Connect gateway, and a virtual private gateway on VPC-B: the direct path between the locations |
 
 The two clusters form one mesh (`edge-mesh`). Each cluster is its own Istio network. Pods never route to remote Pod
 IPs directly; cross-cluster calls always go through the destination network's east-west gateway.
@@ -35,7 +36,13 @@ When Istio picks a local endpoint, the request stays on the Outposts.
 Steps 3 to 6 describe the VPC peering path that this repository deploys. If your Outposts rack reaches AWS Direct
 Connect through your own network, the packet can instead leave through the Outposts local gateway, cross your
 on-premises routers and Direct Connect, and enter the Local Zone VPC through a virtual private gateway. The mesh
-steps (1, 2, and 7 to 10) stay the same. See [hybrid-connectivity.md](hybrid-connectivity.md).
+steps (1, 2, and 7 to 10) stay the same.
+
+![Request path over the local gateway and Direct Connect](images/traffic-path-dx.png)
+
+In the architecture diagram this is the green path. The two static routes for the edge subnets are more specific
+than the peering routes, so they take over node-to-node traffic and leave all other traffic between the VPCs on
+peering. Each istiod still reaches the peer EKS API through its NAT gateway. See [hybrid-connectivity.md](hybrid-connectivity.md) for the procedure.
 
 ## Why these choices
 

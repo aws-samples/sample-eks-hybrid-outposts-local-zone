@@ -21,6 +21,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Direct connectivity between the Outposts and the Local Zone is now part of the main instructions: README describes the scope and adds step 5 (local gateway + Direct Connect), the architecture diagram shows the path in green, and a new `docs/images/traffic-path-dx` diagram shows the hop-by-hop path. Terraform still deploys VPC peering only.
 - `admin_cidrs` (`20-clusters`) must be public and `/16` or narrower; private, CGNAT, loopback, and link-local ranges are rejected, and a check warns above `/24`. `modules/eks-edge-cluster` also rejects `endpoint_public_access_cidrs` wider than `/16` (except the lab-only `0.0.0.0/0` opt-in).
 - KMS keys (cluster and flow logs) now wait 30 days before deletion instead of 7 (`kms_deletion_window_days`, 7-30).
 - New `bootstrap_cluster_creator_admin_permissions` (default `true`) and `cluster_admin_principal_arns` in `20-clusters` and `modules/eks-edge-cluster` to name cluster admins with `AmazonEKSClusterAdminPolicy` access entries. Changing the bootstrap setting on existing clusters replaces them.
