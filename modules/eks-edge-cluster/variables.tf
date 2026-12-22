@@ -63,7 +63,7 @@ variable "outpost_arn" {
 }
 
 variable "local_zone_name" {
-  description = "Local Zone name (for example us-east-1-mia-2). Required when location is \"localzone\"."
+  description = "Local Zone name (for example us-east-1-mia-2a). Required when location is \"localzone\"."
   type        = string
   default     = null
 

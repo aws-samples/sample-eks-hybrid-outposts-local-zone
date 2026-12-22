@@ -55,7 +55,7 @@ variable "edge_subnet_cidr" {
 }
 
 variable "edge_availability_zone" {
-  description = "Availability Zone of the edge subnet: the Outposts AZ, or the Local Zone name (for example us-east-1-mia-2)."
+  description = "Availability Zone of the edge subnet: the Outposts AZ, or the Local Zone name (for example us-east-1-mia-2a)."
   type        = string
 }
 

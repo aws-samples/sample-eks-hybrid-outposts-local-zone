@@ -10,8 +10,7 @@ call each other by their normal Kubernetes name, with mutual TLS and locality-aw
 keeps working if the other fails.
 
 It also shows how to connect the two locations **directly**, through the Outposts local gateway, your on-premises
-network, and AWS Direct Connect, instead of through the parent Region. The mesh is deployed over VPC peering, which
-works everywhere. The direct path is a tested, step-by-step procedure that you enable afterwards
+network, and AWS Direct Connect, instead of through the parent Region. The direct path is a tested, step-by-step procedure that you enable afterwards
 ([step 5](#5-direct-connectivity-between-the-outposts-and-the-local-zone)), because parts of it may belong to other
 teams and AWS accounts.
 
@@ -26,8 +25,8 @@ teams and AWS accounts.
 | Stack | Creates |
 |---|---|
 | `stacks/10-network` | Two VPCs (`10.3.0.0/16` for Outposts, `10.2.0.0/16` for the Local Zone), each with two regional subnets, one edge subnet, a NAT gateway, and KMS-encrypted VPC Flow Logs. VPC peering with routes in every route table. Local Zone opt-in. |
-| `stacks/20-clusters` | EKS clusters `eks-outposts` and `eks-localzone`. Control planes in the Region, self-managed Amazon Linux 2023 nodes on the edge subnets. Secrets encrypted with KMS, all control plane logs on, IMDSv2 required, EKS access entries. |
-| `stacks/30-mesh` | Istio (Helm) in both clusters: shared root CA, per-cluster intermediates, istiod, a hostPort east-west gateway, meshNetworks built from the gateway node IPs, remote secrets in both directions, and mesh-wide STRICT mTLS. |
+| `stacks/20-clusters` | EKS clusters `eks-outposts` and `eks-localzone`. Control planes in the Region, self-managed nodes on the edge subnets. Secrets encrypted with KMS, all control plane logs on, IMDSv2 required, EKS access entries. |
+| `stacks/30-mesh` | Istio in both clusters: shared root CA, per-cluster intermediates, istiod, a hostPort east-west gateway, meshNetworks built from the gateway node IPs, remote secrets in both directions, and mesh-wide STRICT mTLS. |
 
 | Direct connectivity (manual, [docs/hybrid-connectivity.md](docs/hybrid-connectivity.md)) | Outposts VPC associated with the local gateway route table, a virtual private gateway on the Local Zone VPC associated with your Direct Connect gateway, and one static route per edge subnet. VPC peering stays as the fallback. |
 
@@ -37,7 +36,7 @@ use any backend.
 ## Prerequisites
 
 - An AWS Outposts rack associated with the parent Region.
-- A Local Zone in the same parent Region (this repo uses `us-east-1-mia-2`).
+- A Local Zone in the same parent Region (this repo uses `us-east-1-mia-2a`, Miami).
 - An instance type for each side that is actually available there: **installed on your Outposts rack** and
   **offered in your Local Zone**. `make discover` lists both; set them as
   `outposts_nodes.instance_type` and `localzone_nodes.instance_type` in `stacks/20-clusters/terraform.tfvars`. The
@@ -61,7 +60,7 @@ make preflight
 export AWS_REGION=us-east-1 LOCAL_ZONE=us-east-1-mia-2a
 make discover
 
-# 2. Review stacks/*/terraform.tfvars (see the *.tfvars.example files), then deploy all three stacks
+# 2. Add the instance types to stacks/20-clusters/terraform.tfvars (see step 2 below), then deploy all three stacks
 make deploy                 # asks before each apply; AUTO_APPROVE=1 make deploy to skip
 
 # 3. Prove cross-cluster traffic, mTLS, and discovery
@@ -78,9 +77,16 @@ The whole deployment takes about 35–45 minutes, mostly EKS control plane creat
 ### 1. Network (`stacks/10-network`)
 
 ```bash
-cp stacks/10-network/terraform.tfvars.example stacks/10-network/terraform.tfvars   # or: make discover
+export AWS_REGION=us-east-1 LOCAL_ZONE=us-east-1-mia-2a
+make discover
 make apply STACK=10-network
 ```
+
+Use `make discover` rather than copying the example file. The example's `outpost_arn` is a placeholder, so an
+unedited copy fails at plan. `make discover` finds your Outpost and Local Zone, lists the instance types available on
+each side (you need them in step 2), and writes `stacks/10-network/terraform.tfvars` and
+`stacks/20-clusters/terraform.tfvars`. It never overwrites an existing `terraform.tfvars`; delete one you copied
+earlier before you run it.
 
 The stack reads the Outposts Availability Zone and the Local Zone's parent AZ, and anchors each VPC's regional
 subnets on them. Regional subnets carry both ELB discovery tags. The edge subnets carry none, because Network Load
@@ -88,13 +94,45 @@ Balancers are not supported on Outposts subnets.
 
 `make apply` writes `stacks/20-clusters/network.auto.tfvars.json` when it finishes.
 
+**Parameters.** Edit `stacks/10-network/terraform.tfvars` before you apply. All variables, with descriptions and
+defaults, are in [stacks/10-network/variables.tf](stacks/10-network/variables.tf).
+
+| Variable | Default | Change it to |
+|---|---|---|
+| `region`, `outpost_arn`, `local_zone_name` | written by `make discover` | Point at a different Outpost or Local Zone |
+| `cidrs` | `10.3.0.0/16` (Outposts) and `10.2.0.0/16` (Local Zone), each with two regional `/24`s and one edge `/24` | Fit your address plan. The VPCs must not overlap each other, your on-premises ranges, or other VPCs on the Outposts local gateway |
+| `name_prefix` | `edge-mesh` | Rename the VPCs and related resources |
+| `enable_flow_logs` | `true` | Turn VPC Flow Logs off |
+| `kms_admin_principal_arns` | the role running Terraform | Name the KMS key admins |
+| `tags` | `{}` | Add your own tags to every resource |
+
+For example, to use your own address plan:
+
+```hcl
+cidrs = {
+  outposts  = { vpc = "10.30.0.0/16", regional = ["10.30.1.0/24", "10.30.2.0/24"], edge = "10.30.10.0/24" }
+  localzone = { vpc = "10.20.0.0/16", regional = ["10.20.1.0/24", "10.20.2.0/24"], edge = "10.20.10.0/24" }
+}
+```
+
 ### 2. Clusters (`stacks/20-clusters`)
 
+`make discover` already wrote `stacks/20-clusters/terraform.tfvars` with your egress IP in `admin_cidrs`. Add the
+instance types for both sides, picked from the lists `make discover` printed, then apply:
+
+```hcl
+# stacks/20-clusters/terraform.tfvars
+admin_cidrs     = ["198.51.100.7/32"]               # written by make discover
+outposts_nodes  = { instance_type = "m5.xlarge" }   # installed on your Outposts rack
+localzone_nodes = { instance_type = "m6i.xlarge" }  # offered in your Local Zone
+```
+
 ```bash
-cp stacks/20-clusters/terraform.tfvars.example stacks/20-clusters/terraform.tfvars
-# set admin_cidrs to your egress IP: curl -s https://checkip.amazonaws.com
 make apply STACK=20-clusters
 ```
+
+Don't apply the example file as is either: its `admin_cidrs` is a documentation address, so you would be locked out
+of both API servers, and its instance types may not exist on your rack or in your Local Zone.
 
 This creates both clusters, adds the `eks-outposts` and `eks-localzone` contexts to your kubeconfig, and waits until a
 gateway node is Ready in each cluster. Plan fails early if your instance type is not installed on the Outposts or not
@@ -104,6 +142,20 @@ Each public EKS endpoint admits your `admin_cidrs` plus both NAT gateway IPs. Th
 peer cluster's istiod reaches this API through its own NAT gateway. For a lab where your IP changes often, you can set
 `allow_public_api_from_anywhere = true` to open the endpoints to any IP (IAM authentication still applies). Do not do
 this in production; see [EKS API endpoint access](docs/security.md#eks-api-endpoint-access).
+
+**Parameters.** Edit `stacks/20-clusters/terraform.tfvars`. All variables are in
+[stacks/20-clusters/variables.tf](stacks/20-clusters/variables.tf); the example file shows the common ones.
+
+| Variable | Default | Change it to |
+|---|---|---|
+| `admin_cidrs` | written by `make discover` | Add CI runner or office CIDRs (public, `/16` or narrower) |
+| `outposts_nodes`, `localzone_nodes` | `m7i.xlarge` / `m6i.xlarge`, 1 node (max 2), 100 GiB `gp3` | Set `instance_type`, `min_size`, `max_size`, `desired_size`, `volume_type`, `volume_size_gib`, `ami_architecture` per side |
+| `kubernetes_version` | `1.37` | Another EKS version supported by Istio 1.30 |
+| `name_prefix` | `eks` | Rename the clusters |
+| `allow_public_api_from_anywhere` | `false` | `true` in a lab whose IP changes often |
+| `cluster_admin_principal_arns`, `bootstrap_cluster_creator_admin_permissions` | the cluster creator is admin | Name the admins. Decide before the first apply; changing it later replaces both clusters |
+| `reader_token_alarm` | alarm on, no actions | Add an SNS topic in `alarm_actions` |
+| `kms_admin_principal_arns`, `tags` | as in step 1 | As in step 1 |
 
 ### 3. Mesh (`stacks/30-mesh`)
 
@@ -115,6 +167,19 @@ make apply STACK=30-mesh
 Terraform reads the InternalIP of every node labelled `edge-mesh.io/gateway=true` in each cluster and writes them
 into `meshNetworks` in both istiods. The east-west gateway runs as a DaemonSet on those nodes and publishes TCP 15443 on
 each node IP with a hostPort.
+
+**Parameters.** The example file works as is, and every variable has a default, so the copy is optional. To change
+a value, edit `stacks/30-mesh/terraform.tfvars`; all variables are in
+[stacks/30-mesh/variables.tf](stacks/30-mesh/variables.tf).
+
+| Variable | Default | Change it to |
+|---|---|---|
+| `istio_version` | `1.30.8` | Another release; check the [Istio support matrix](https://istio.io/latest/docs/releases/supported-releases/) against `kubernetes_version` first |
+| `mesh_id` | `edge-mesh` | Your mesh name |
+| `create_cacerts` | `true` (lab CA generated by Terraform) | `false` when `cacerts` comes from cert-manager and AWS Private CA |
+| `enforce_strict_mtls` | `true` | `false` to allow plaintext clients during a migration |
+| `remote_secret_token_rotation_days` | `30` | Rotate the reader tokens more or less often |
+| `gateway_node_selector` | `edge-mesh.io/gateway=true` | Run the gateway on a different set of nodes |
 
 ### 4. Validate
 
@@ -150,9 +215,10 @@ you can send it directly instead:
 | Path MTU | 1300 bytes ([known issue](docs/troubleshooting.md#known-issue-path-mtu-from-the-local-zone-to-the-outposts)) | 1500 bytes, both directions |
 | Set up by | Terraform | You, the Outpost owner, and your network team |
 
-You need a local gateway route table in **direct VPC routing** mode, a Direct Connect gateway with a private virtual
-interface to your routers, and a Local Zone that supports virtual private gateway (VGW) edge association. The work, in
-order ([full procedure](docs/hybrid-connectivity.md#enable-the-local-gateway-and-direct-connect-path)):
+You need a local gateway route table in **direct VPC routing** mode (shared by the Outposts owner account), a Direct
+Connect gateway with a private virtual interface to your routers (usually in your network account, not the workload
+account), and a Local Zone that supports virtual private gateway (VGW) edge association. The work, in order
+([full procedure](docs/hybrid-connectivity.md#enable-the-local-gateway-and-direct-connect-path)):
 
 1. Check the local gateway route table and the Direct Connect gateway (read-only).
 2. Associate the Outposts VPC with the local gateway route table.
@@ -164,9 +230,12 @@ order ([full procedure](docs/hybrid-connectivity.md#enable-the-local-gateway-and
    edge → virtual private gateway.
 7. Validate with `make trace` and `make e2e`.
 
-Nothing in the mesh changes: the gateways keep their node IPs, so `meshNetworks`, the remote secrets, and the
-security groups stay the same. Deleting the two routes falls back to peering. Terraform does not manage these
+Nothing in the mesh changes. Deleting the two routes falls back to peering. Terraform does not manage these
 resources, so remove them before `make destroy` ([teardown](docs/hybrid-connectivity.md#teardown)).
+
+**Parameters.** This step has no tfvars. The guide reads the VPC IDs, CIDRs, and edge route tables from the
+`10-network` output, so it follows whatever `cidrs` you set in step 1. You choose the VGW's Amazon-side ASN
+(`--amazon-side-asn`, default in the guide `64512`); it must not clash with your on-premises ASNs.
 
 ### Explore the sample workloads
 
@@ -273,14 +342,6 @@ Everything here runs offline, without AWS credentials:
   plain non-root security context.
 - **meshNetworks through Helm values.** Setting `global.meshNetworks` on the istiod chart replaces patching the
   `istio` ConfigMap and restarting istiod.
-- **Self-managed nodes.** EKS managed node groups are not supported on Outposts. Both clusters use the same module
-  so they behave the same.
-
-- **VPC peering by default, direct connectivity as a documented step.** Peering works on any Outpost and Local
-  Zone with nothing outside AWS, so Terraform deploys it. The direct path through the local gateway and Direct
-  Connect is faster and avoids the 1300-byte MTU, but it depends on resources owned by other teams and accounts (the
-  Outpost owner's local gateway route table, the network team's Direct Connect gateway and routers), so it is a
-  manual procedure ([step 5](#5-direct-connectivity-between-the-outposts-and-the-local-zone)) rather than Terraform.
 
 See [docs/architecture.md](docs/architecture.md) for the request path and the reasoning behind the network layout.
 
@@ -312,9 +373,6 @@ subscription. Run `make destroy` when you are done.
 | Amazon EKS | 1.37 (`kubernetes_version`) |
 | Istio | 1.30.8 (`istio_version`) |
 
-Check the [Istio support matrix](https://istio.io/latest/docs/releases/supported-releases/) before you change the
-Kubernetes or Istio version, and upgrade one cluster at a time.
-
 ## Cleaning up
 
 If you enabled the local gateway and Direct Connect path, remove the VGW and the local gateway route table
@@ -325,17 +383,7 @@ block deleting the VPCs.
 make destroy
 ```
 
-This removes the validation namespace, then destroys `30-mesh`, `20-clusters`, and `10-network` in that order. KMS
-keys enter a 30-day deletion window (`kms_deletion_window_days`, 7–30). The Local Zone stays opted in.
-
-The VPC CNI can leave unattached ENIs behind when the nodes terminate. They keep the node security group in use, and
-they stop EKS from deleting its own cluster security group (`eks-cluster-sg-<cluster>-*`), which then blocks deleting
-the VPC. `20-clusters` handles this without manual steps: after each Auto Scaling group is deleted and before the EKS
-cluster is deleted, a destroy-time step
-(`modules/eks-edge-cluster/scripts/cleanup-cni-enis.sh`) deletes only the `available` ENIs tagged
-`eks:eni:owner=amazon-vpc-cni` for that cluster, waits until nothing uses the node security group, and then lets
-Terraform delete it. It runs the `aws` CLI with the same credentials as Terraform. Set
-`cleanup_cni_enis_on_destroy = false` in `stacks/20-clusters/terraform.tfvars` to turn it off.
+This removes the validation namespace, then destroys `30-mesh`, `20-clusters`, and `10-network` in that order. 
 
 ## Troubleshooting
 
