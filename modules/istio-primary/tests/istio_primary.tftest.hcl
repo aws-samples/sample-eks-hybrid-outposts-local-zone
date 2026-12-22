@@ -121,6 +121,11 @@ run "charts_are_pinned" {
     condition     = helm_release.base.version == "1.30.8" && helm_release.istiod.version == "1.30.8"
     error_message = "Istio charts must be pinned to istio_version."
   }
+
+  assert {
+    condition     = yamldecode(helm_release.istiod.values[0]).global.hub == "docker.io/istio"
+    error_message = "Istio images must not come from registry.istio.io, which refuses anonymous pulls."
+  }
 }
 
 run "rejects_network_without_gateways" {

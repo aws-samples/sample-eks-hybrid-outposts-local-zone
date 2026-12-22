@@ -86,10 +86,12 @@ check_remote_secret "$CTX_LZ" cluster-outposts
 
 if command -v istioctl >/dev/null 2>&1; then
   for ctx in "$CTX_OUTPOSTS" "$CTX_LZ"; do
-    if istioctl --context "$ctx" remote-clusters 2>/dev/null | grep -q synced; then
+    rc_out=$(istioctl --context "$ctx" remote-clusters 2>&1 || true)
+    if grep -qi synced <<<"$rc_out"; then
       pass "$ctx istioctl remote-clusters reports synced"
     else
       fail "$ctx remote cluster not synced (istioctl remote-clusters)"
+      head -n 5 <<<"$rc_out"
     fi
   done
 fi

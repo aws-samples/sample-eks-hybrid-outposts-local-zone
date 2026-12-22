@@ -3,25 +3,23 @@
 This is step 5 of the [README](../README.md#5-direct-connectivity-between-the-outposts-and-the-local-zone).
 
 The Terraform in this repository connects the two VPCs with **VPC peering**. Traffic from the Outposts leaves the
-rack over the service link, crosses the Region, and reaches the Local Zone over the AWS network. That works on any
-Outpost and any Local Zone, and it needs nothing outside AWS.
+rack over the service link, crosses the Region, and reaches the Local Zone over the AWS network. 
 
 If your site already connects the Outposts rack to an AWS Direct Connect location through your own network, you can
 send mesh traffic over that network instead: through the Outposts local gateway, your on-premises routers, Direct
-Connect, and a virtual private gateway on the Local Zone VPC. In the lab this lowered latency, avoided the service
-link, and avoided the 1300-byte MTU of the peering path.
+Connect, and a virtual private gateway on the Local Zone VPC. It lowers latency, avoids the service
+link, and avoids the 1300-byte MTU of the peering path.
 
 This path is enabled manually, on top of the Terraform deployment. Parts of it belong to other teams and accounts
-(the Outpost owner, the network team, and your on-premises routers), so it can't be fully automated from this
-repository. Read [Terraform and drift](#terraform-and-drift) before you start.
+(the Outposts owner, the network team, and your on-premises routers), so it can't be fully automated from this
+repository.
 
 | Path | How traffic flows | How it's set up |
 |---|---|---|
-| **VPC peering (default)** | Outposts → service link → Region → peering → Local Zone | Terraform (`stacks/10-network`). Path MTU is 1300 bytes ([known issue](troubleshooting.md#known-issue-path-mtu-from-the-local-zone-to-the-outposts)) |
+| **VPC peering (default)** | Outposts → service link → Region → peering → Local Zone | Terraform (`stacks/10-network`). |
 | **Local gateway + Direct Connect** | Outposts → local gateway → on-premises → Direct Connect → virtual private gateway → Local Zone | This guide, after the Terraform deployment. Peering stays in place as the fallback |
 
-Istio doesn't care which path you use. The east-west gateways listen on the node IPs, and both paths keep those IPs,
-so `meshNetworks`, the remote secrets, and the security groups stay as they are.
+Istio doesn't care which path you use. 
 
 ## Enable the local gateway and Direct Connect path
 
@@ -38,7 +36,7 @@ so `meshNetworks`, the remote secrets, and the security groups stay as they are.
 | Local Zone edge route table | Static route: Outposts edge subnet → VGW. **No route propagation** |
 | VPC peering `/16` routes | Unchanged. They carry all other traffic between the VPCs, and they are the fallback |
 
-The two static routes are for the **edge subnets only** (`/24` in the default layout). They are more specific than
+The two static routes are for the **edge subnets only** (`/24` in the sample address plan). They are more specific than
 the peering routes, so they take over traffic between the nodes and leave everything else on peering. Removing them
 moves traffic back to peering immediately.
 
@@ -49,7 +47,7 @@ The resources often belong to three different teams and AWS accounts:
 | Account | Owns | Does in this procedure |
 |---|---|---|
 | **Workload account** (runs this repository) | The VPCs, clusters, VGW, and route tables | Associates the Outposts VPC with the local gateway route table, creates the VGW, proposes the Direct Connect association, adds the routes |
-| **Outpost owner account** | The Outpost and its local gateway | Shares the direct VPC routing local gateway route table with the workload account through AWS RAM ([shared Outposts resources](https://docs.aws.amazon.com/outposts/latest/userguide/sharing-outposts.html)) |
+| **Outposts owner account** | The Outposts and its local gateway | Shares the direct VPC routing local gateway route table with the workload account through AWS RAM ([shared Outposts resources](https://docs.aws.amazon.com/outposts/latest/userguide/sharing-outposts.html)) |
 | **Network account** | The Direct Connect gateway, its private virtual interface, and the on-premises routers | Accepts the association proposal and owns its allowed prefix. Configures BGP on-premises |
 
 When the Direct Connect gateway belongs to another account, the workload account **proposes** the association and the
@@ -58,46 +56,61 @@ later go through a new proposal ([cross-account association](https://docs.aws.am
 
 ### Prerequisites
 
-- **Local gateway route table in direct VPC routing mode,** associated with a virtual interface group that reaches
-  your on-premises routers. CoIP mode translates the node IPs, which breaks the mesh and the security group rules.
-- **A Direct Connect gateway with an attached private virtual interface.** Check before you associate anything;
-  an empty Direct Connect gateway accepts associations but carries no traffic.
-- **On-premises BGP** with the local gateway and with Direct Connect, and routing between the two.
-- **A Local Zone that supports VGW edge association** (listed in
-  [Local Zones considerations](https://docs.aws.amazon.com/local-zones/latest/ug/how-local-zones-work.html)).
-- **No overlapping CIDRs.** Direct VPC routing does not support overlapping ranges
-  ([local gateway route tables](https://docs.aws.amazon.com/outposts/latest/network-userguide/routing.html)). The
-  VPC CIDRs (`cidrs` in `stacks/10-network`) must not overlap your on-premises ranges or the Outposts subnets of
-  other VPCs on the same local gateway route table.
+Each prerequisite lives in one of the accounts above. Ask its owner, or check it there.
+
+| Prerequisite | Account | How to check |
+|---|---|---|
+| **Local gateway route table in direct VPC routing mode,** associated with a virtual interface group that reaches your on-premises routers. CoIP mode translates the node IPs, which breaks the mesh and the security group rules | Outposts owner account owns it and shares it with the workload account through AWS RAM | [Step 1](#1-check-the-local-gateway-workload-account-read-only), from the workload account once it is shared |
+| **A Direct Connect gateway with an attached private virtual interface.** Check before you associate anything; an empty Direct Connect gateway accepts associations but carries no traffic | Network account. The workload account usually has **no** Direct Connect gateway; `describe-direct-connect-gateways` there lists nothing, which is expected | [Step 2](#2-check-the-direct-connect-gateway-network-account-read-only), run by the network team. Ask them for the gateway ID and their account ID |
+| **On-premises BGP** with the local gateway and with Direct Connect, and routing between the two | Network team (on-premises routers, not an AWS account) | [Step 6](#6-configure-on-premises-routing-network-team) |
+| **A Local Zone that supports VGW edge association** (listed in [Local Zones considerations](https://docs.aws.amazon.com/local-zones/latest/ug/how-local-zones-work.html)) | Workload account | The Local Zones documentation |
+| **No overlapping CIDRs.** Direct VPC routing does not support overlapping ranges ([local gateway route tables](https://docs.aws.amazon.com/outposts/latest/network-userguide/routing.html)). The VPC CIDRs (`cidrs` in `stacks/10-network`) must not overlap your on-premises ranges or the Outposts subnets of other VPCs on the same local gateway route table | Workload account (VPC CIDRs) and network team (on-premises ranges) | [Step 1](#1-check-the-local-gateway-workload-account-read-only) and your IP address plan |
 
 ### Variables
 
-The commands below use these variables. Values in angle brackets are yours.
+The commands below use these variables. Run this from the repository root, in the workload account. It reads the
+VPCs, CIDRs, and edge route tables from your deployment:
 
 ```bash
 export AWS_REGION=us-east-1
-OUTPOST_ARN=<outpost-arn>
-OP_VPC=<outposts-vpc-id>;   OP_RTB=<outposts-edge-route-table-id>;   OP_CIDR=10.3.10.0/24   # Outposts edge subnet
-LZ_VPC=<localzone-vpc-id>;  LZ_RTB=<localzone-edge-route-table-id>;  LZ_CIDR=10.2.10.0/24   # Local Zone edge subnet
-LZ_VPC_CIDR=10.2.0.0/16
+NET=$(terraform -chdir=stacks/10-network output -json network)
+OUTPOSTS_ARN=$(jq -r .outposts.outpost_arn <<<"$NET")
+
+OP_VPC=$(jq -r .outposts.vpc_id <<<"$NET");   OP_VPC_CIDR=$(jq -r .outposts.vpc_cidr <<<"$NET")
+OP_SUBNET=$(jq -r .outposts.edge_subnet_id <<<"$NET")
+OP_CIDR=$(aws ec2 describe-subnets --subnet-ids $OP_SUBNET --query 'Subnets[0].CidrBlock' --output text)
+OP_RTB=$(aws ec2 describe-route-tables --filters Name=association.subnet-id,Values=$OP_SUBNET \
+  --query 'RouteTables[0].RouteTableId' --output text)
+
+LZ_VPC=$(jq -r .localzone.vpc_id <<<"$NET");  LZ_VPC_CIDR=$(jq -r .localzone.vpc_cidr <<<"$NET")
+LZ_SUBNET=$(jq -r .localzone.edge_subnet_id <<<"$NET")
+LZ_CIDR=$(aws ec2 describe-subnets --subnet-ids $LZ_SUBNET --query 'Subnets[0].CidrBlock' --output text)
+LZ_RTB=$(aws ec2 describe-route-tables --filters Name=association.subnet-id,Values=$LZ_SUBNET \
+  --query 'RouteTables[0].RouteTableId' --output text)
+
+# From the network team
 DXGW=<direct-connect-gateway-id>;  DXGW_OWNER=<network-account-id>
+
+echo "Outposts $OP_VPC $OP_VPC_CIDR edge $OP_CIDR $OP_RTB | Local Zone $LZ_VPC $LZ_VPC_CIDR edge $LZ_CIDR $LZ_RTB"
 ```
 
-The VPC and edge route table IDs are in the `network` output of `stacks/10-network`
-(`terraform -chdir=stacks/10-network output -json network`).
+**The CIDRs are yours to define.** The values used as examples in this guide (`10.3.0.0/16` and `10.3.10.0/24` for
+the Outposts, `10.2.0.0/16` and `10.2.10.0/24` for the Local Zone) are the sample defaults of `cidrs` in
+`stacks/10-network`. Set your own address plan there before you deploy (README step 1), agreed with your network
+team so it fits your on-premises ranges. The variables above follow whatever you deployed.
 
 ### 1. Check the local gateway (workload account, read-only)
 
 ```bash
-aws ec2 describe-local-gateway-route-tables --filters Name=outpost-arn,Values=$OUTPOST_ARN \
+aws ec2 describe-local-gateway-route-tables --filters Name=outpost-arn,Values=$OUTPOSTS_ARN \
   --query 'LocalGatewayRouteTables[].[LocalGatewayRouteTableId,LocalGatewayId,Mode,State]' --output table
 aws ec2 describe-local-gateway-route-table-virtual-interface-group-associations \
   --query 'LocalGatewayRouteTableVirtualInterfaceGroupAssociations[].[LocalGatewayRouteTableId,LocalGatewayVirtualInterfaceGroupId,State]' --output table
 ```
 
 Pick the route table whose `Mode` is `direct-vpc-routing` **and** that is associated with a virtual interface group.
-An Outpost can have more than one route table; only one in direct VPC routing mode with a virtual interface group
-carries this traffic. If none is listed, the Outpost owner account has not shared it with you.
+An Outposts can have more than one route table; only one in direct VPC routing mode with a virtual interface group
+carries this traffic. If none is listed, the Outposts owner account has not shared it with you.
 
 ```bash
 LGW_RTB=<local-gateway-route-table-id>;  LGW=<local-gateway-id>
@@ -107,7 +120,7 @@ aws ec2 search-local-gateway-routes --local-gateway-route-table-id $LGW_RTB \
   --query 'Routes[].[DestinationCidrBlock,LocalGatewayVirtualInterfaceGroupId,Type,State]' --output table
 
 # Nothing already in the table may overlap the VPC CIDRs: both commands must print nothing
-for cidr in 10.2.0.0/16 10.3.0.0/16; do
+for cidr in $LZ_VPC_CIDR $OP_VPC_CIDR; do
   aws ec2 search-local-gateway-routes --local-gateway-route-table-id $LGW_RTB \
     --filters Name=route-search.subnet-of-match,Values=$cidr --query 'Routes[].DestinationCidrBlock' --output text
 done
@@ -180,7 +193,8 @@ aws directconnect describe-direct-connect-gateway-associations --associated-gate
 
 ### 6. Configure on-premises routing (network team)
 
-On the routers that peer with the local gateway and with Direct Connect:
+On the routers that peer with the local gateway and with Direct Connect (the CIDRs are the sample defaults; use
+yours):
 
 | Check | Expected |
 |---|---|
@@ -236,8 +250,7 @@ aws ec2 create-route --route-table-id $LZ_RTB --destination-cidr-block $OP_CIDR 
 ```
 
 Use a static route on the Local Zone side, not VGW route propagation. Propagation copies every prefix your network
-advertises to Direct Connect into the Local Zone edge route table. In the lab it added 17 on-premises prefixes,
-including the Outposts subnets of unrelated VPCs. A static route keeps the table limited to what you declared.
+advertises to Direct Connect into the Local Zone edge route table. 
 
 ### 9. Validate
 
@@ -255,20 +268,11 @@ aws ec2 delete-route --route-table-id $OP_RTB --destination-cidr-block $LZ_CIDR
 aws ec2 delete-route --route-table-id $LZ_RTB --destination-cidr-block $OP_CIDR
 ```
 
-Traffic moves back to peering as soon as the routes are gone.
-
-**There is no automatic failover.** If Direct Connect or the on-premises routing fails, the static routes still point
-to the local gateway and the VGW, and cross-cluster calls fail. Failing over to peering means deleting the two routes.
-Monitor the Direct Connect virtual interface and the BGP sessions, and have the rollback ready in your runbook.
+Traffic moves back to peering as soon as the routes are gone. **There is no automatic failover.** 
 
 ### Teardown
 
-Do this **before** `make destroy`. Terraform does not know about the VGW or the local gateway route table
-association, and both keep a VPC in use: `make destroy` destroys the mesh and the clusters, then stops on
-`10-network` with `DependencyViolation: The vpc '<vpc-id>' has dependencies and cannot be deleted`. If that has
-already happened, run the steps below and then `make destroy` again; it only has `10-network` left to do.
-
-Two removals are required for `make destroy` to succeed:
+Do this **before** `make destroy`. Two removals are required for `make destroy` to succeed:
 
 | Required | Resource | Blocks |
 |---|---|---|
@@ -319,16 +323,6 @@ Then:
   remote-secret tokens:
   `rm -f stacks/*/terraform.tfstate stacks/*/terraform.tfstate.backup stacks/*/*.auto.tfvars.json`
 
-**Rebuilding later.** You can create a new VGW, attach it, send the proposal, and associate the local gateway
-route table yourself (steps 3 and 4). The VGW gets a new ID; use the same `--amazon-side-asn` as before so the
-network side sees no change. The network account must accept the new proposal again (step 5). On-premises
-routing usually needs no change if the VPC CIDRs are the same.
-
-To keep the Direct Connect path and only stop paying for the clusters, skip this section and destroy the two
-upper stacks instead: `terraform -chdir=stacks/30-mesh destroy` and then
-`terraform -chdir=stacks/20-clusters destroy`. The VGW, both associations, and the routes stay valid, and
-`make apply STACK=20-clusters` followed by `make apply STACK=30-mesh` brings the mesh back on the same path.
-
 ## Lab results
 
 Measured between the two gateway nodes in the lab, before and after the cutover:
@@ -346,44 +340,8 @@ Hop count is not a measure of distance here: AWS carries traffic encapsulated, s
 routed hops in your network. Use the round-trip time to compare paths.
 
 Most of the Direct Connect latency in the lab was between the Direct Connect location and the Local Zone; the
-on-premises hops added about 1 ms. Your numbers depend on where your Outpost, your Direct Connect location, and the
+on-premises hops added about 1 ms. Your numbers depend on where your Outposts, your Direct Connect location, and the
 Local Zone are.
-
-## Terraform and drift
-
-None of these resources are in Terraform state, and `terraform plan` doesn't report them:
-
-| Resource | Visible to `terraform plan`? |
-|---|---|
-| The two static `/24` routes | Only with `plan -refresh-only`, as a change to the edge route table's `route` attribute. A normal `plan` shows "No changes" |
-| VGW, its attachment, the Direct Connect association | No |
-| Local gateway route table VPC association | No |
-
-To list routes that Terraform didn't create:
-
-```bash
-terraform -chdir=stacks/10-network show -json \
-| jq -r '.. | objects | select(.type? == "aws_route") | .values | "\(.route_table_id) \(.destination_cidr_block)"' | sort > /tmp/tf-routes.txt
-aws ec2 describe-route-tables --filters Name=vpc-id,Values=$OP_VPC,$LZ_VPC --output json \
-| jq -r '.RouteTables[] | .RouteTableId as $r | .Routes[] | select(.GatewayId != "local")
-    | "\($r) \(.DestinationCidrBlock // .DestinationPrefixListId) \(.LocalGatewayId // .GatewayId // .NatGatewayId // .VpcPeeringConnectionId // "-")"' | sort > /tmp/aws-routes.txt
-awk 'NR==FNR {tf[$1" "$2]=1; next} !tf[$1" "$2]' /tmp/tf-routes.txt /tmp/aws-routes.txt
-```
-
-Resources created by this repository carry the tag `ManagedBy=terraform`; the VGW you create here does not. CloudTrail
-event history (`CreateRoute`, `AttachVpnGateway`, `CreateLocalGatewayRouteTableVpcAssociation`,
-`CreateDirectConnectGatewayAssociationProposal`, ...) records who changed what. Keep a record of what you created
-in each account, and remove it before `make destroy` (see [Teardown](#teardown)).
-
-## Security
-
-- Your on-premises network receives a route to the **whole** Local Zone VPC, including the regional subnets with the
-  EKS control plane network interfaces. Keep the node security groups limited to the peer VPC CIDRs (the default);
-  don't add on-premises ranges unless you mean to.
-- VGW route propagation would import every prefix your network advertises into the Local Zone edge route table. The
-  static route in step 8 avoids that.
-- VPC Flow Logs (on by default in this repository) record the traffic on both ends, so they show any on-premises
-  source that reaches the nodes.
 
 ## Troubleshooting
 

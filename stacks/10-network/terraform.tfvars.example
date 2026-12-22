@@ -5,7 +5,7 @@
 
 region          = "us-east-1"
 outpost_arn     = "arn:aws:outposts:us-east-1:111122223333:outpost/op-0123456789abcdef0"
-local_zone_name = "us-east-1-mia-2"
+local_zone_name = "us-east-1-mia-2a"
 
 # Optional
 # name_prefix      = "edge-mesh"

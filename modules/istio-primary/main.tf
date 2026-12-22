@@ -17,6 +17,8 @@ locals {
 
   istiod_values = {
     global = {
+      # Also used by the injector for sidecars and the east-west gateway (image: auto).
+      hub          = var.image_hub
       meshID       = var.mesh_id
       network      = var.network
       multiCluster = { clusterName = var.cluster_name }

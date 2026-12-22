@@ -4,7 +4,7 @@
 #
 # Read-only discovery that writes starter terraform.tfvars files.
 #
-# Usage: AWS_REGION=us-east-1 LOCAL_ZONE=us-east-1-mia-2 scripts/discover.sh
+# Usage: AWS_REGION=us-east-1 LOCAL_ZONE=us-east-1-mia-2a scripts/discover.sh
 # Existing terraform.tfvars files are never overwritten.
 
 set -euo pipefail
@@ -14,7 +14,7 @@ source "$(dirname "$0")/lib/common.sh"
 require aws jq curl
 
 REGION="${AWS_REGION:?set AWS_REGION to the Outposts parent Region}"
-LOCAL_ZONE="${LOCAL_ZONE:?set LOCAL_ZONE, for example us-east-1-mia-2}"
+LOCAL_ZONE="${LOCAL_ZONE:?set LOCAL_ZONE, for example us-east-1-mia-2a}"
 
 log "Outposts in $REGION"
 outposts=$(aws outposts list-outposts --region "$REGION" --output json)

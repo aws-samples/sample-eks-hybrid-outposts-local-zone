@@ -17,6 +17,12 @@ variable "chart_repository" {
   default     = "https://blob.istio.io/istio-release/charts"
 }
 
+variable "image_hub" {
+  description = "Registry and path for the Istio images (pilot, proxyv2). registry.istio.io, the chart default, refuses anonymous pulls with 403."
+  type        = string
+  default     = "docker.io/istio"
+}
+
 variable "mesh_id" {
   description = "Mesh ID shared by every cluster in the mesh."
   type        = string

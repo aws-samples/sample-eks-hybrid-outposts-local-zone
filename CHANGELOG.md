@@ -29,6 +29,11 @@ All notable changes to this project are documented here. The format follows
 - License changed back to MIT-0: removed `NOTICE`, restored `LICENSE`, and `SPDX-License-Identifier: MIT-0` in every file header (including scripts, tests, the Makefile, `.tflint.hcl`, the chart helpers, and the `terraform.tfvars.example` files that still carried Apache-2.0 or no header).
 - README prerequisites: node instance types must be installed on the Outposts rack and offered in the Local Zone; the example values are placeholders. README now states the 30-day KMS deletion window.
 - Istio Helm charts now come from `https://blob.istio.io/istio-release/charts` (`chart_repository` default in `modules/istio-primary`). The old `istio-release.storage.googleapis.com` repository returns 403, which broke `plan`, `apply`, and `destroy` of `30-mesh`.
+- README steps 1 and 2 start from `make discover` instead of copying the example files (an unedited copy fails), and every step lists the parameters you can change (address plan `cidrs`, instance types, versions, mesh settings).
+- `docs/hybrid-connectivity.md`: prerequisites name the account that owns each one (the Direct Connect gateway is usually in the network account, not the workload account), and the variables are read from the `10-network` output so they follow your own `cidrs`.
+- Local Zone examples use the zone name (`us-east-1-mia-2a`) that `local_zone_name` expects, not the zone group.
+- `make e2e` prints the `istioctl remote-clusters` output when that check fails.
+- Istio images now come from `docker.io/istio` (`image_hub` in `modules/istio-primary`, set as `global.hub`). The chart default, `registry.istio.io/release`, refuses anonymous pulls with 403, so istiod stayed in `ImagePullBackOff`.
 - Diagrams: the traffic path now shows that VPC peering traffic between the Outposts and the Local Zone crosses the parent Region.
 - `tests/scripts/test_cleanup_cni_enis.sh` uses a `check` helper instead of `A && B || C` (ShellCheck SC2015), so `make shellcheck` passes.
 - KMS key policies (EKS secrets/control plane logs, VPC Flow Logs) list explicit actions instead of wildcards. The account statement covers key management only, with no Encrypt/Decrypt, and keeps `kms:PutKeyPolicy` so the key can't be locked out.
