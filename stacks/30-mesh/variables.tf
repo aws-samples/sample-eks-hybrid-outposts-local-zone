@@ -55,3 +55,12 @@ variable "remote_secret_token_rotation_days" {
   type        = number
   default     = 30
 }
+
+variable "gateway_addresses" {
+  description = "Optional addresses (IP or DNS name) that the peers dial for each network instead of the gateway node IPs, for example an existing edge load balancer (HAProxy, an F5 appliance) that forwards TCP 15443 to the gateway nodes without terminating TLS. Empty list: use the node IPs."
+  type = object({
+    outposts  = optional(list(string), [])
+    localzone = optional(list(string), [])
+  })
+  default = {}
+}

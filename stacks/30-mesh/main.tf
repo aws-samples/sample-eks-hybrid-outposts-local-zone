@@ -13,9 +13,11 @@ locals {
     }
   }
 
+  # Addresses the peers dial for each network: the gateway node IPs, unless an
+  # edge load balancer address is given in var.gateway_addresses.
   gateway_ips = {
-    outposts  = local.outposts_gateway_ips
-    localzone = local.localzone_gateway_ips
+    outposts  = length(var.gateway_addresses.outposts) > 0 ? var.gateway_addresses.outposts : local.outposts_gateway_ips
+    localzone = length(var.gateway_addresses.localzone) > 0 ? var.gateway_addresses.localzone : local.localzone_gateway_ips
   }
 
   outposts_gateway_ips = sort(flatten([

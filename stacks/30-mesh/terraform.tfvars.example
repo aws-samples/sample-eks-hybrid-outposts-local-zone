@@ -14,3 +14,7 @@ enforce_strict_mtls = true
 
 # Remote-secret reader tokens are replaced and revoked on the first apply after this many days.
 remote_secret_token_rotation_days = 30
+
+# Optional: dial an existing edge load balancer instead of the gateway node IPs. It must pass TCP 15443 through to
+# the gateway nodes without terminating TLS. See README "Design decisions".
+# gateway_addresses = { outposts = ["10.3.10.100"] }

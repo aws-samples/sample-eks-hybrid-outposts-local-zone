@@ -143,3 +143,21 @@ run "external_ca_mode_skips_generated_certificates" {
     error_message = "create_cacerts = false must not generate CA material."
   }
 }
+
+run "edge_load_balancer_address_replaces_node_ips" {
+  command = apply
+
+  variables {
+    gateway_addresses = { outposts = ["edge-lb.example.internal"] }
+  }
+
+  assert {
+    condition     = module.istio_localzone.istiod_values.global.meshNetworks["network-outposts"].gateways == [{ address = "edge-lb.example.internal", port = 15443 }]
+    error_message = "A gateway address override must replace the Outposts node IPs in meshNetworks."
+  }
+
+  assert {
+    condition     = module.istio_outposts.istiod_values.global.meshNetworks["network-lz"].gateways == [{ address = "10.2.10.5", port = 15443 }]
+    error_message = "Without an override the Local Zone keeps its node IPs."
+  }
+}
