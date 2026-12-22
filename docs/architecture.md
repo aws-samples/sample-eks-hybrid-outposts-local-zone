@@ -53,6 +53,9 @@ and meshNetworks lists those IPs. An existing edge load balancer, such as HAProx
 `gateway_addresses`. The README's [Design decisions](../README.md#design-decisions) compares the two options and
 explains why the gateway doesn't use host networking.
 
+The trade-off: a node replacement changes the IP. Re-run `make apply STACK=30-mesh` after a gateway node is replaced,
+or automate it (see [security.md](security.md#production-hardening)).
+
 ### Public EKS endpoints with a CIDR allow list
 
 Each istiod watches the other cluster's API server through a remote secret. The EKS private endpoint's DNS name only
