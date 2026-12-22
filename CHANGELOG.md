@@ -18,6 +18,7 @@ All notable changes to this project are documented here. The format follows
 - Remote-secret reader tokens rotate every `remote_secret_token_rotation_days` (default 30, `30-mesh`): the next apply creates a new token Secret, repoints the remote secret, and deletes (revokes) the old token. New output `remote_secret_tokens_rotate_at`. Adds the `hashicorp/time` provider.
 - CloudWatch metric filter and alarm `<cluster>-istio-reader-token-misuse` on each cluster's EKS audit log when its reader token is used from an IP other than the peer NAT gateway (`reader_token_alarm` in `20-clusters` and `modules/eks-edge-cluster`; on by default).
 - `allow_public_api_from_anywhere` in `20-clusters` (default `false`, lab only) opens both EKS public endpoints to `0.0.0.0/0` and makes `admin_cidrs` optional; a `check` warns on every plan while it is on. `modules/eks-edge-cluster` gains the matching `allow_public_access_anywhere`. `docs/security.md` documents private, allow-list, and open endpoint modes and the production guidance.
+- `gateway_addresses` in `30-mesh` (default: none) puts an existing edge load balancer, such as HAProxy, in meshNetworks instead of the gateway node IPs. The README design decisions compare it with the hostPort default.
 
 ### Changed
 

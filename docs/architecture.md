@@ -33,16 +33,10 @@ IPs directly; cross-cluster calls always go through the destination network's ea
 
 When Istio picks a local endpoint, the request stays on the Outposts.
 
-Steps 3 to 6 describe the VPC peering path that this repository deploys. If your Outposts rack reaches AWS Direct
-Connect through your own network, the packet can instead leave through the Outposts local gateway, cross your
-on-premises routers and Direct Connect, and enter the Local Zone VPC through a virtual private gateway. The mesh
-steps (1, 2, and 7 to 10) stay the same.
-
-![Request path over the local gateway and Direct Connect](images/traffic-path-dx.png)
-
-In the architecture diagram this is the green path. The two static routes for the edge subnets are more specific
-than the peering routes, so they take over node-to-node traffic and leave all other traffic between the VPCs on
-peering. Each istiod still reaches the peer EKS API through its NAT gateway. See [hybrid-connectivity.md](hybrid-connectivity.md) for the procedure.
+Steps 3 to 6 are the VPC peering path that Terraform deploys. With [direct connectivity](hybrid-connectivity.md)
+(the green path in the architecture diagram), steps 3 to 6 go through the Outposts local gateway, your network, and
+Direct Connect instead; the mesh steps stay the same. Each istiod still reaches the peer EKS API through its NAT
+gateway.
 
 ## Why these choices
 
@@ -54,15 +48,10 @@ locations would share one control plane and one failure domain.
 
 ### hostPort gateway instead of a load balancer
 
-The standard multi-network install exposes the east-west gateway through a `LoadBalancer` Service, which on AWS
-creates an NLB. NLBs are not supported on Outposts subnets, and load balancer support varies by Local Zone. The
-gateway publishes port 15443 on each gateway node with a hostPort, and meshNetworks lists those node IPs.
-
-The gateway Pod is not on host networking because Istio's sidecar injector skips `hostNetwork` Pods. The proxy
-would never be injected and the Pod would stay on the placeholder `auto` image.
-
-The trade-off: a node replacement changes the IP. Re-run `make apply STACK=30-mesh` after a gateway node is replaced,
-or automate it (see [security.md](security.md#production-hardening)).
+NLBs are not supported on Outposts subnets, so the east-west gateway publishes TCP 15443 on each gateway node's IP
+and meshNetworks lists those IPs. An existing edge load balancer, such as HAProxy, can take their place through
+`gateway_addresses`. The README's [Design decisions](../README.md#design-decisions) compares the two options and
+explains why the gateway doesn't use host networking.
 
 ### Public EKS endpoints with a CIDR allow list
 
@@ -82,7 +71,7 @@ lab use. For production, issue them from AWS Private CA and set `create_cacerts 
 
 | Port | Direction | Purpose |
 |---|---|---|
-| TCP 15443 | Peer VPC → gateway nodes | Cross-network mTLS (AUTO_PASSTHROUGH) |
+| TCP 15443 | Peer VPC (or your edge load balancer) → gateway nodes | Cross-network mTLS (AUTO_PASSTHROUGH) |
 | ICMP | Peer VPC → nodes | Path MTU discovery (the edge path carries 1300 bytes; see [known issue](troubleshooting.md#known-issue-path-mtu-from-the-local-zone-to-the-outposts)), troubleshooting |
 | TCP 443 | Peer NAT IP → EKS public endpoint | istiod endpoint discovery |
 | TCP 15017, 15012, 10250, 443 | Control plane ↔ nodes | Covered by EKS cluster security group membership |

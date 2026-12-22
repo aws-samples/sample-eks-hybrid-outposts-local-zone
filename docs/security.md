@@ -105,31 +105,39 @@ Trivy exceptions are in [`.trivyignore.yaml`](../.trivyignore.yaml).
 
 1. **CA.** Issue intermediates from AWS Private CA (for example with cert-manager and istio-csr) and set
    `create_cacerts = false`. Keep the root offline.
-2. **Gateway IPs.** Run gateways on a dedicated node group with at least two nodes per location, and automate the
+2. **Gateway addresses.** Run gateways on a dedicated node group with at least two nodes per location, and automate the
    meshNetworks refresh when a gateway node is replaced (for example, an EventBridge rule on Auto Scaling lifecycle
-   events that runs the mesh stack).
+   events that runs the mesh stack). Alternatively, put an existing edge load balancer in front of the gateways
+   (`gateway_addresses`; see the [README design decisions](../README.md#design-decisions)).
 3. **Private API access.** Replace the public endpoint path with private connectivity between VPCs (for example AWS
    Transit Gateway plus Route 53 Resolver rules for the EKS endpoint names), then set
    `endpoint_public_access = false`. Until then, keep the allow list tight and never set
    `allow_public_api_from_anywhere` (see [EKS API endpoint access](#eks-api-endpoint-access)).
-   A private endpoint removes the internet-reachable path and significantly reduces the likelihood of a stolen token
-   being used externally (T002) or of an istiod compromise being exploited across clusters (T017). It does not
-   eliminate either risk: T002 residual is a thief already inside a peered VPC or admin network; T017 residual is
-   any attacker who has already compromised `istio-system` in one cluster, regardless of network path.
-   When mesh traffic runs over your own network ([hybrid-connectivity.md](hybrid-connectivity.md)), your network
-   receives a route to the whole Local Zone VPC, so keep the node security groups limited to the peer VPC CIDRs.
+
+   A private endpoint reduces two risks, but doesn't remove them:
+
+   | Risk | What a private endpoint changes | What remains |
+   |---|---|---|
+   | A stolen reader token, kubeconfig, or IAM credential is used to call the peer cluster's API from the internet | The API is no longer reachable from the internet, so a credential copied off the network is useless there | Someone already inside a peered VPC or an admin network can still use it |
+   | An attacker who controls istiod or `istio-system` in one cluster uses its reader token to read the other cluster's Secrets | Nothing changes for this attacker: they already sit on the allowed network path | The risk itself; limit it as described in [Remote secrets and the reader token](#remote-secrets-and-the-reader-token) |
 4. **Egress.** Add VPC interface endpoints (ECR, STS, EC2, CloudWatch Logs, SSM) and AWS Network Firewall to remove
    the need for broad internet egress.
 5. **VPC CNI permissions.** Move `AmazonEKS_CNI_Policy` from the node role to an IAM role for the `aws-node` service
    account (IRSA or EKS Pod Identity).
 6. **Authorization.** Add Istio `AuthorizationPolicy` objects per namespace; STRICT mTLS proves identity but does not
    restrict who can call what.
-7. **State access.** Separate the deployment role from read access to the `30-mesh` state.
+7. **Who can read the mesh state.** Reading the `30-mesh` state is equivalent to holding the mesh CA and both reader
+   tokens: whoever can read it can issue workload identities the whole mesh trusts and read every Secret in both
+   clusters. Give read access to that state object only to the role that applies `30-mesh` and a break-glass role.
+   Roles that only need to plan or read the other stacks, such as CI plan jobs or auditors, should not be able to read
+   it: keep each stack in its own state key and scope the bucket policy by key prefix (see
+   [Sensitive data in Terraform state](#sensitive-data-in-terraform-state)).
 8. **KMS key administrators.** Set `kms_admin_principal_arns` in `10-network` and `20-clusters` to the deployment role
    and a break-glass role. Keep `kms_deletion_window_days` at 30.
 9. **Cluster administrators.** For new clusters, set `bootstrap_cluster_creator_admin_permissions = false` in
    `20-clusters` and list your admin, break-glass, and deployment roles in `cluster_admin_principal_arns`. Decide before
    the first apply: changing the bootstrap setting on existing clusters makes EKS replace them.
-10. **Reader token alerts.** Point `reader_token_alarm.alarm_actions` at an SNS topic your on-call team watches, and
-   keep application credentials out of Kubernetes Secrets in mesh clusters (see
-   [Remote secrets and the reader token](#remote-secrets-and-the-reader-token)).
+10. **Reader token alerts.** Point `reader_token_alarm.alarm_actions` at an SNS topic your on-call team watches.
+11. **Direct connectivity.** With the [local gateway and Direct Connect path](hybrid-connectivity.md), your on-premises
+    network receives a route to the whole Local Zone VPC. Keep the node security groups limited to the peer VPC
+    CIDRs (the default) and don't add on-premises ranges unless you mean to.

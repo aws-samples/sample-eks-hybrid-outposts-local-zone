@@ -27,7 +27,6 @@ teams and AWS accounts.
 | `stacks/10-network` | Two VPCs (`10.3.0.0/16` for Outposts, `10.2.0.0/16` for the Local Zone), each with two regional subnets, one edge subnet, a NAT gateway, and KMS-encrypted VPC Flow Logs. VPC peering with routes in every route table. Local Zone opt-in. |
 | `stacks/20-clusters` | EKS clusters `eks-outposts` and `eks-localzone`. Control planes in the Region, self-managed nodes on the edge subnets. Secrets encrypted with KMS, all control plane logs on, IMDSv2 required, EKS access entries. |
 | `stacks/30-mesh` | Istio in both clusters: shared root CA, per-cluster intermediates, istiod, a hostPort east-west gateway, meshNetworks built from the gateway node IPs, remote secrets in both directions, and mesh-wide STRICT mTLS. |
-
 | Direct connectivity (manual, [docs/hybrid-connectivity.md](docs/hybrid-connectivity.md)) | Outposts VPC associated with the local gateway route table, a virtual private gateway on the Local Zone VPC associated with your Direct Connect gateway, and one static route per edge subnet. VPC peering stays as the fallback. |
 
 Each stack has its own state. A stack's output is handed to the next one as an `*.auto.tfvars.json` file, so you can
@@ -37,11 +36,8 @@ use any backend.
 
 - An AWS Outposts rack associated with the parent Region.
 - A Local Zone in the same parent Region (this repo uses `us-east-1-mia-2a`, Miami).
-- An instance type for each side that is actually available there: **installed on your Outposts rack** and
-  **offered in your Local Zone**. `make discover` lists both; set them as
-  `outposts_nodes.instance_type` and `localzone_nodes.instance_type` in `stacks/20-clusters/terraform.tfvars`. The
-  example file uses `m7i.large` (Outposts) and `t3.xlarge` (Local Zone); treat these as placeholders, not defaults
-  that will work everywhere.
+- An instance type for each side that is **installed on your Outposts rack** and **offered in your Local Zone**
+  (`make discover` lists both; you set them in [step 2](#2-clusters-stacks20-clusters)).
 - AWS credentials allowed to create VPC, EC2, EKS, IAM, KMS, and CloudWatch Logs resources.
 - Tools: Terraform 1.10 or later (tested with 1.17.1), AWS CLI v2, kubectl, Helm 3.8 or later, jq, and curl.
   istioctl is optional (troubleshooting only).
@@ -180,6 +176,7 @@ a value, edit `stacks/30-mesh/terraform.tfvars`; all variables are in
 | `enforce_strict_mtls` | `true` | `false` to allow plaintext clients during a migration |
 | `remote_secret_token_rotation_days` | `30` | Rotate the reader tokens more or less often |
 | `gateway_node_selector` | `edge-mesh.io/gateway=true` | Run the gateway on a different set of nodes |
+| `gateway_addresses` | `{}` (peers dial the gateway node IPs) | The address of an existing edge load balancer per side (see [Design decisions](#design-decisions)) |
 
 ### 4. Validate
 
@@ -329,9 +326,25 @@ Everything here runs offline, without AWS credentials:
 
 ## Design decisions
 
-- **hostPort east-west gateway.** NLBs are not supported on Outposts subnets, and load balancer availability in
-  Local Zones varies. The gateway publishes port 15443 on each gateway node with a hostPort (forwarded by the VPC
-  CNI portmap plugin), and peers dial those node IPs directly.
+- **hostPort east-west gateway, no load balancer.** Istio's standard multi-network install puts the east-west
+  gateway behind a `LoadBalancer` Service, which on AWS is an NLB. NLBs are not supported on Outposts subnets, and
+  load balancer availability in Local Zones varies. Instead, the gateway publishes port 15443 on each gateway node
+  with a hostPort (forwarded by the VPC CNI portmap plugin), and peers dial those node IPs directly.
+
+  Trade-offs:
+
+  | | hostPort on the node IPs (default) | Edge load balancer in front of the gateways |
+  |---|---|---|
+  | Extra components | None | A load balancer you run and scale |
+  | Address the peers dial | Every gateway node IP, listed in meshNetworks | One stable address |
+  | Gateway node replaced | Its IP changes; cross-cluster calls to it fail until you re-run `make apply STACK=30-mesh` (or automate it, see [security.md](docs/security.md#production-hardening), item 2) | No change for the peers |
+  | Gateway node fails | Peers keep sending part of their traffic to its IP until meshNetworks is updated | The load balancer's health checks take it out |
+  | Peer access to the nodes | Each gateway node accepts TCP 15443 from the peer VPC | Only the load balancer reaches the nodes; allow its address on TCP 15443 in the node security group |
+
+  If you already run a load balancer at the edge, such as HAProxy or an F5 appliance on your Outposts site network,
+  you can use it instead of the node IPs. Configure it for TCP passthrough on 15443 to the gateway nodes (no TLS
+  termination: the gateway routes on SNI and the mTLS session must stay end to end), and set its address in
+  `gateway_addresses` in `stacks/30-mesh/terraform.tfvars`. The DaemonSet stays as its backend.
 - **No host networking.** Istio's sidecar injector skips every `hostNetwork` Pod, so a host-network gateway would
   never get its proxy and would stay on the placeholder `auto` image. A hostPort keeps the node-IP model while the
   proxy is still injected and follows istiod upgrades.
@@ -351,11 +364,9 @@ Defaults: KMS encryption for EKS secrets, control plane logs, and flow logs. IMD
 No public IPs on any subnet. Default security groups emptied. Public EKS endpoints restricted to listed CIDRs. Mesh-wide
 STRICT mTLS. Accepted scanner findings are documented with reasons.
 
-The `30-mesh` state contains the mesh CA private keys and a service account token for each cluster. Store state in an
-encrypted, access-controlled backend ([examples/backend-s3.tf.example](examples/backend-s3.tf.example)). For production,
-issue the intermediates from AWS Private CA and set `create_cacerts = false`.
-
-Details: [docs/security.md](docs/security.md).
+The `30-mesh` state contains the mesh CA private keys and a service account token for each cluster, so store state in
+an encrypted, access-controlled backend ([examples/backend-s3.tf.example](examples/backend-s3.tf.example)).
+[docs/security.md](docs/security.md) has the details and the changes to make before production.
 
 ## Cost
 
